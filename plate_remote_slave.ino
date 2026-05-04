@@ -8,11 +8,13 @@ const int servoPin = 26;
 Servo esc;
 const int escPin = 27;
 
-// ================= 伺服馬達平滑控制變數 =================
-int currentAngle = 270;
-int targetAngle = 270;  
+// ================= 伺服馬達平滑與高速控制變數 =================
+int currentAngle = 260;
+int targetAngle = 260;    
 unsigned long lastServoMoveTime = 0; 
-const int servoStepDelay = 0.5; // 毫秒/度
+
+const int servoStepDelay = 15; // 每 15 毫秒更新一次 (約 66Hz 刷新率)
+const int servoStepSize = 8;   // 每次更新跨出的度數。數值越大轉越快
 
 // ================= 函道風扇 (ESC) 控制變數 =================
 const int MIN_PULSE = 1000;
@@ -28,6 +30,13 @@ unsigned long unlockStartTime = 0;
 unsigned long lastFanMoveTime = 0;
 bool isFanRunning = false;
 
+// --- 將 0~270度 映射為微秒---
+void writeServoSafe(int angle) {
+  // 將 0 ~ 270 映射到 500 ~ 2500 微秒的 PWM 訊號
+  int pulse = map(angle, 0, 270, 500, 2500);
+  myServo.writeMicroseconds(pulse);
+}
+
 // ================= 初始化 =================
 void setup() {
   Serial.begin(115200);
@@ -41,14 +50,14 @@ void setup() {
   // 伺服馬達設定
   myServo.setPeriodHertz(50);
   myServo.attach(servoPin, 500, 2500);
-  myServo.write(currentAngle);
+  writeServoSafe(currentAngle); 
   
   // ESC 函道風扇設定
   esc.setPeriodHertz(50);
   esc.attach(escPin, MIN_PULSE, MAX_PULSE);
   esc.writeMicroseconds(MIN_PULSE);
 
-  Serial.println("Slave Ready. Smooth Servo & ESC Fan Mode Active.");
+  Serial.println("Slave Ready. Smooth Fast Servo & ESC Fan Mode Active.");
 }
 
 void loop() {
@@ -61,13 +70,13 @@ void loop() {
     
     if (input.length() > 0) {
       if (input.startsWith("S:")) {
-        // 解析伺服馬達角度 (S:20)
+        // 解析伺服馬達角度
         String angleStr = input.substring(2);
         targetAngle = constrain(angleStr.toInt(), 0, 270);
         Serial.printf("Received Servo target: %d degrees\n", targetAngle);
         
       } else if (input.startsWith("F:")) {
-        // 解析風扇指令 (F:E, F:R, F:S)
+        // 解析風扇指令
         char cmd = input.charAt(2);
         
         if (cmd == 'E' && escState == LOCKED) {
@@ -94,13 +103,22 @@ void loop() {
     }
   }
 
-  // --- 2. 伺服馬達平滑追蹤邏輯 ---
+  // --- 2. 伺服馬達高速且平滑追蹤邏輯 ---
   if (currentAngle != targetAngle) {
     if (currentMillis - lastServoMoveTime >= servoStepDelay) {
-      if (currentAngle < targetAngle) currentAngle++;
-      else currentAngle--;
       
-      myServo.write(currentAngle);
+      // 計算剩餘的誤差
+      if (abs(targetAngle - currentAngle) <= servoStepSize) {
+        // 如果距離目標小於一步的距離，直接對齊目標 (防止抖動)
+        currentAngle = targetAngle;
+      } else if (currentAngle < targetAngle) {
+        currentAngle += servoStepSize;
+      } else {
+        currentAngle -= servoStepSize;
+      }
+      
+      // 輸出轉換後的微秒訊號
+      writeServoSafe(currentAngle);
       lastServoMoveTime = currentMillis;
     }
   }
